@@ -1,0 +1,66 @@
+# SHIFT! 应用桌面
+
+一款为 Windows 设计的全屏应用启动器。把常用软件和文件夹拖进不同的功能页，随时启动、搜索和重排。所有布局都保存在启动器里，Windows 桌面的图标和文件保持原位。
+
+**[下载 Windows x64 版](https://github.com/wanxin353/ShiftDesk/releases/latest)** · [使用说明](docs/guide.md) · [从源码构建](#从源码构建)
+
+![SHIFT! 全屏预览，左侧为功能页，右侧为常用应用和文件夹](docs/preview.png)
+
+## 快速开始
+
+1. 从 [Releases](https://github.com/wanxin353/ShiftDesk/releases/latest) 下载 Windows x64 压缩包，解压后双击 `ShiftDesk.exe`。需要 64 位 Windows 10 或 11 和 Microsoft Edge WebView2 运行时。
+2. 首次启动时，SHIFT! 会读取桌面、开始菜单中的快捷方式、常用文件夹和部分 Windows 打包应用，按名称初步分类。你看到的图标和数量取决于本机环境。
+3. 把图标拖到左侧页名即可换页。进入 **设置 → 功能页面** 可以新建、重命名和排序，进入 **设置 → 应用分配** 可以批量移动入口。
+
+新安装的软件会在下次启动时扫描。运行期间想立即更新，可点 **设置 → 应用分配 → 重新扫描**。也可以通过 **添加** 手动选择本机 `.exe`、`.lnk` 或文件夹。
+
+## 操作
+
+| 输入 | 功能 |
+| --- | --- |
+| 左键单击 | 打开应用、文件夹或进入页面 |
+| 鼠标右键 | 关闭弹层、清除搜索或返回上一层 |
+| `Ctrl + K` | 搜索所有功能页 |
+| 方向键、`Enter`、空格 | 选择、打开或重新分配图标 |
+| `Page Up` / `Page Down` | 切换功能页 |
+| `F11` | 切换全屏，全屏时覆盖任务栏 |
+| `Esc` | 退出启动器，已打开的应用继续运行 |
+
+在 **设置 → 偏好设置** 可以切换网格或列表视图、关闭音效、减少转场动效，也可以让启动器在打开应用后自动最小化。
+
+## 本地数据
+
+界面、转场和合成音效均可离线运行。布局、偏好和手动添加的路径保存在当前用户的 `%LOCALAPPDATA%\ShiftDesk` 目录中。程序不会替换 Windows 资源管理器，也不会自行设置开机启动。
+
+## 从源码构建
+
+项目使用 C#、WinForms 和 WebView2。请在装有 .NET Framework 4.x 编译器的 64 位 Windows 上，从仓库根目录运行 PowerShell。
+
+```powershell
+git clone https://github.com/wanxin353/ShiftDesk.git
+cd ShiftDesk
+.\build.ps1
+.\ShiftDesk.exe
+```
+
+首次构建会从 NuGet 下载并校验 Microsoft.Web.WebView2 1.0.2903.40。已有解压版 SDK 时，可通过 `.\build.ps1 -Sdk 'D:\SDK\WebView2'` 指定目录。前端资源和所需的 SDK 组件会嵌入可执行文件，运行时仍需 WebView2 Runtime。
+
+```powershell
+# 构建独立的界面测试版本
+.\build.ps1 -Check
+.\ShiftCheck.exe
+```
+
+测试版拦截应用启动请求，读取本机应用并将测试报告和截图写入 `qa-data`。这些文件含本机信息，已通过 `.gitignore` 排除。正式发布版未经数字签名。
+
+## 项目结构
+
+| 文件 | 用途 |
+| --- | --- |
+| `Boot.cs`、`Desk.cs` | 启动、窗口控制、WebView2 与本机消息通信 |
+| `Catalog.cs`、`Icons.cs` | 索引入口、读取图标、启动应用 |
+| `index.html`、`style.css`、`app.js` | 界面、搜索、功能页和拖拽布局 |
+| `cut.js`、`fx.js` | 剪纸转场与合成音效 |
+| `build.ps1` | 构建正式版或测试版 |
+
+WebView2 SDK 的许可和第三方声明见 [WebView2-LICENSE.txt](WebView2-LICENSE.txt)。

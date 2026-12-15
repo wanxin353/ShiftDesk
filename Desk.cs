@@ -1,0 +1,201 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Linq;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+internal sealed class Desk : Form {
+    const string Origin="https://shift.local/";
+    static readonly Dictionary<string,string> resources=new Dictionary<string,string>{
+        {"index.html","text/html; charset=utf-8"},{"style.css","text/css; charset=utf-8"},
+        {"cut.js","text/javascript; charset=utf-8"},{"fx.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"}
+    };
+    readonly JavaScriptSerializer serializer=new JavaScriptSerializer{MaxJsonLength=8388608};
+    WebView2 view;
+    CoreWebView2 core;CoreWebView2Environment env;
+    Catalog catalog;
+    bool scanning=false,picking=false,full=false,closing=false;
+    Rectangle restore;
+    int lastOpen;
+    [DllImport("user32.dll")]static extern bool ReleaseCapture();
+    [DllImport("user32.dll",CharSet=CharSet.Auto)]static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+    public Desk(){
+        AutoScaleMode=AutoScaleMode.None;
+        Text=Boot.Title;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        FormBorderStyle=FormBorderStyle.None;
+        StartPosition=FormStartPosition.Manual;
+        BackColor=Color.FromArgb(13,13,16);
+        var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+        var w=(int)(work.Width*.84);var h=(int)(work.Height*.85);
+        MinimumSize=new Size(Math.Min(work.Width,760),Math.Min(work.Height,510));
+        restore=new Rectangle(work.X+(work.Width-w)/2,work.Y+(work.Height-h)/2,w,h);
+        Bounds=work;
+#if CHECK
+        ShowInTaskbar=false;Opacity=0;Bounds=new Rectangle(0,0,1600,960);
+#endif
+        view=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=BackColor};
+        Controls.Add(view);
+        Shown+=async delegate{await StartWeb();};
+        FormClosing+=delegate{closing=true;};
+        FormClosed+=delegate{view.Dispose();};
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys key){
+        if(key==Keys.Escape&&!picking){
+            if(!closing)BeginInvoke((Action)Close);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg,key);
+    }
+    async Task StartWeb(){
+        try{
+            env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Boot.Root,"webview"));
+            if(closing)return;
+            await view.EnsureCoreWebView2Async(env);
+            core=view.CoreWebView2;
+            var s=core.Settings;
+            s.AreDevToolsEnabled=false;s.AreDefaultContextMenusEnabled=false;
+            s.IsZoomControlEnabled=false;s.AreBrowserAcceleratorKeysEnabled=false;
+            s.IsStatusBarEnabled=false;s.IsBuiltInErrorPageEnabled=false;
+            s.IsGeneralAutofillEnabled=false;s.IsPasswordAutosaveEnabled=false;
+            s.AreHostObjectsAllowed=false;s.IsWebMessageEnabled=true;
+            view.AllowExternalDrop=false;
+            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested+=Serve;
+            core.NavigationStarting+=(o,e)=>e.Cancel=e.Uri!=Origin+"index.html";
+            core.NewWindowRequested+=(o,e)=>e.Handled=true;
+            core.PermissionRequested+=(o,e)=>e.State=CoreWebView2PermissionState.Deny;
+            core.DownloadStarting+=(o,e)=>e.Cancel=true;
+            core.WebMessageReceived+=(o,e)=>{
+                if(e.Source!=Origin+"index.html"||closing)return;
+                try{
+                    var m=serializer.Deserialize<Dictionary<string,string>>(e.WebMessageAsJson);
+                    if(m.ContainsKey("op")) Dispatch(m["op"],m.ContainsKey("id")?m["id"]:"");
+                }catch(Exception){Send(new {type="error",text="未能完成操作，请重试"});}
+            };
+            core.Navigate(Origin+"index.html");view.Focus();
+        }catch(Exception ex){Boot.Error(ex);Close();}
+    }
+    async void Serve(object sender,CoreWebView2WebResourceRequestedEventArgs e){
+        var token=e.GetDeferral();
+        try{
+            string name=e.Request.Uri.StartsWith(Origin,StringComparison.Ordinal)?e.Request.Uri.Substring(Origin.Length):"";
+            string mime="text/plain";byte[] data=null;
+            if(resources.ContainsKey(name)){data=Boot.Asset(name);mime=resources[name];}
+            else if(name.StartsWith("icon/")&&catalog!=null){
+                Entry item;
+                if(catalog.Items.TryGetValue(name.Substring(5),out item)){
+                    data=await Icons.Fetch(item);
+                    mime="image/png";
+                }
+            }
+            if(closing)return;
+            var headers="Content-Type: "+mime+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            e.Response=env.CreateWebResourceResponse(new MemoryStream(data??new byte[0]),data==null?404:200,data==null?"Not found":"OK",headers);
+        }catch(Exception){}finally{try{token.Complete();}catch(Exception){}}
+    }
+    void Send(object data){
+        if(!closing&&core!=null)core.PostWebMessageAsJson(serializer.Serialize(data));
+    }
+    void Publish(string newId){
+        Send(new {type="items",items=catalog.Items.Values.ToArray(),newId=newId});
+    }
+    async void Scan(){
+        if(scanning)return;scanning=true;
+        try{
+            catalog=await Task.Run(()=>Catalog.Scan());
+            if(closing)return;
+            Publish(null);
+#if CHECK
+            File.WriteAllText(Path.Combine(Boot.Root,"items.json"),serializer.Serialize(catalog.Items.Values.ToArray()));
+            await Verify();
+#endif
+        }catch(Exception ex){
+#if CHECK
+            Boot.Error(ex);Close();
+#else
+            Send(new{type="error",text="读取应用失败，请重新扫描。"+ex.Message});
+#endif
+        }finally{scanning=false;}
+    }
+    void Browse(bool folder){
+        if(picking||scanning||catalog==null)return;
+        picking=true;
+        try{
+            string path=null;
+            if(folder){
+                using(var d=new FolderBrowserDialog{ShowNewFolderButton=false,Description="选择一个本机文件夹加入当前功能页"}){
+                    if(d.ShowDialog(this)==DialogResult.OK)path=d.SelectedPath;
+                }
+            }else{
+                using(var d=new OpenFileDialog{Title="添加应用或快捷方式",Filter="Windows 应用或快捷方式|*.exe;*.lnk",CheckFileExists=true,DereferenceLinks=false,RestoreDirectory=true}){
+                    if(d.ShowDialog(this)==DialogResult.OK)path=d.FileName;
+                }
+            }
+            if(path!=null){
+                Entry x=catalog.Remember(path,folder);
+                if(x==null)Send(new{type="error",text="请选择本机应用、快捷方式或文件夹"});
+                else Publish(x.id);
+            }
+        }catch(Exception){Send(new{type="error",text="无法添加，请检查文件位置和权限"});}
+        finally{picking=false;view.Focus();}
+    }
+    void Dispatch(string op,string id){
+        if(op=="ready"||op=="refresh"){Scan();return;}
+        if(op=="quit"){BeginInvoke((Action)Close);return;}
+        if(op=="min"){WindowState=FormWindowState.Minimized;return;}
+        if(op=="size"||op=="full"){
+            var screen=Screen.FromControl(this);
+            if(op=="full"){full=!full;Bounds=full?screen.Bounds:screen.WorkingArea;}
+            else if(Bounds==screen.WorkingArea&&!full){Bounds=restore;}
+            else{full=false;Bounds=screen.WorkingArea;}
+            return;
+        }
+        if(op=="drag"&&!full&&Bounds!=Screen.FromControl(this).WorkingArea){
+            ReleaseCapture();SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);restore=Bounds;return;
+        }
+        if(op=="pick"||op=="folder"){BeginInvoke((Action)(()=>Browse(op=="folder")));return;}
+        Entry item;
+        if(catalog==null||!catalog.Items.TryGetValue(id,out item))return;
+        if(op=="forget"&&item.custom&&!scanning){catalog.Forget(item);Publish("");return;}
+        if(op!="open"&&op!="openMin")return;
+        int tick=Environment.TickCount;
+        if(lastOpen!=0&&unchecked((uint)(tick-lastOpen))<450)return;
+        lastOpen=tick;
+        try{
+#if CHECK
+            File.AppendAllText(Path.Combine(Boot.Root,"dispatch.txt"),item.id+" "+item.name+"\n");
+#else
+            Catalog.Launch(item);
+#endif
+            if(op=="openMin")WindowState=FormWindowState.Minimized;
+            Send(new{type="opened",name=item.name});
+        }catch(Exception){Send(new{type="error",text="未能打开 "+item.name+"，请检查快捷方式或重新扫描"});}
+    }
+#if CHECK
+    async Task Verify(){
+        await Task.Delay(1800);
+        string root=Boot.Root;
+        string js="JSON.stringify({title:document.title,body:document.body.innerText.slice(0,600),icons:[...document.images].map(x=>x.naturalWidth),errors:window.faults})";
+        File.WriteAllText(Path.Combine(root,"report.json"),await core.ExecuteScriptAsync(js));
+        using(var file=File.Create(Path.Combine(root,"screen.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+        await core.ExecuteScriptAsync("document.querySelector('.tile')?.click()");
+        await Task.Delay(400);
+        await core.ExecuteScriptAsync("document.querySelector('#settings')?.click()");
+        await Task.Delay(1250);
+        File.WriteAllText(Path.Combine(root,"report2.json"),await core.ExecuteScriptAsync(js));
+        using(var file=File.Create(Path.Combine(root,"settings.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+        await core.ExecuteScriptAsync("document.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
+        await Task.Delay(550);
+        File.WriteAllText(Path.Combine(root,"state.txt"),await core.ExecuteScriptAsync("JSON.stringify([panel,document.querySelectorAll('.tile').length,window.faults])"));
+        await core.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+        await Task.Delay(900); if(!closing){File.WriteAllText(Path.Combine(root,"esc-failed.txt"),"timeout");Close();}
+    }
+#endif
+}

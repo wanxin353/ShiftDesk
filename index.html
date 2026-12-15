@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SHIFT! · 应用桌面</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="stage">
+  <svg class="art" viewBox="0 0 1600 960" preserveAspectRatio="none" aria-hidden="true">
+   <defs>
+    <pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse" patternTransform="rotate(24)"><circle cx="5.5" cy="5.5" r="2.2" fill="currentColor"/></pattern>
+    <pattern id="stripes" width="14" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(25)"><path fill="currentColor" d="M0 0H8V14H0z"/></pattern>
+    <path id="burst" d="M0 -92L14 -17 62 -43 27 -6 87 9 25 13 46 58 6 25 -20 72 -16 24 -69 42 -32 6 -76 -10 -27 -16 -47 -54 -10 -28Z"/>
+   </defs>
+   <path fill="currentColor" d="M0 0H1600V257L1525 204 1444 407 1307 192 384 249 500 87 0 265 126 129 0 162Z"/>
+   <path fill="url(#dots)" d="M0 0H455L0 319ZM0 925L510 464 483 933 0 960ZM1250 960L1600 640V960Z"/>
+   <path fill="currentColor" d="M-20 639L373 315 266 478 503 337 354 660 610 444 417 887 1600 767V960H0L234 708 0 837 122 642Z"/>
+   <path fill="var(--paper)" d="M-20 865L444 585 220 749 451 657 70 913 257 761Z"/>
+   <path fill="var(--red)" d="M0 840L359 604 63 851 0 883Z"/>
+   <path fill="url(#stripes)" d="M0 776V375L64 328 21 677 178 527Z"/>
+   <path fill="var(--red)" d="M224 960L643 677 513 823 1000 678 703 924 778 906 761 960Z"/>
+   <path fill="var(--paper)" d="M0 165L371 77 277 131 417 115 284 163 301 142Z"/>
+   <use href="#burst" transform="translate(360 147) rotate(24) scale(.73)" fill="var(--paper)"/>
+   <path fill="var(--red)" d="M1278 0H1434L1264 61 1320 23 1146 80zM23 0H157L91 70 116 26 0 99V75L38 31 19 41Z"/>
+  </svg>
+  <header>
+   <button id="home" aria-label="返回启动页" title="启动页"><span>S</span><span>H</span><span>i</span><span>F</span><span>T</span><span>!</span></button>
+   <div id="handle" title="双击切换窗口大小"></div>
+   <div id="clock"><b>--:--</b><span></span></div>
+   <div id="tools">
+    <button id="sound" title="音效" aria-label="音效"><span></span></button>
+    <i></i>
+    <button id="min" aria-label="最小化" title="最小化"></button><button id="size" title="切换窗口大小" aria-label="切换窗口大小"></button><button id="quit" title="退出 · Esc" aria-label="退出"></button>
+   </div>
+  </header>
+  <aside><nav id="nav" aria-label="功能页面"></nav><button id="settings"></button></aside>
+  <main id="sheet">
+   <div class="stock"></div>
+   <div id="body">
+    <div id="headline">
+      <div id="title"></div>
+      <div id="actions"></div>
+    </div>
+    <div id="bar"></div>
+    <div id="content"></div>
+    <div id="bottom"></div>
+   </div>
+  </main>
+  <footer><span id="summary"></span><span id="keys"></span></footer>
+  <div id="overlay" hidden></div><div id="toast" role="status"></div>
+ </div>
+ <script src="cut.js"></script><script src="fx.js"></script><script src="app.js"></script>
+</body></html>
+

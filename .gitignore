@@ -1,0 +1,21 @@
+# SDK cache and local builds
+.build/
+sdk/
+WebView2.zip
+*.exe
+*.dll
+*.pdb
+*.zip
+bin/
+obj/
+# Test output, launch history and machine-local settings
+qa-data/
+webview/
+*.log
+items.txt
+# Editors
+.vs/
+.vscode/
+*.user
+Thumbs.db
+.DS_Store
