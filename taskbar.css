@@ -126,3 +126,6 @@
  .compact #taskItems .running{flex-basis:8.5em}
 }
 @media(prefers-reduced-motion:reduce){#taskItems .running:before{transition:none}}
+#dockSearch{flex:none;height:86%;padding:0 .3em;transform:skew(-6deg)}
+#dockSearch svg{transform:skew(6deg);stroke-width:2.55}
+#dockSearch:hover{color:var(--paper);background:var(--red)}

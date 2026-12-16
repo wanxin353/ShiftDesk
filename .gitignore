@@ -13,6 +13,8 @@ qa-data/
 webview/
 *.log
 items.txt
+file-names-*.bin
+file-names-*.bin.tmp
 # Editors
 .vs/
 .vscode/

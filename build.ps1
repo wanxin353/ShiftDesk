@@ -26,7 +26,7 @@ foreach($kind in @('WinForms','Core')){
   $flags+="/resource:$dll.$kind.dll,Microsoft.Web.WebView2.$kind.dll"
 }
 $flags+="/resource:$Sdk/runtimes/win-x64/native/WebView2Loader.dll,WebView2Loader.dll"
-foreach($name in @('index.html','dock.html','style.css','cut.js','fx.js','app.js','taskbar.js','taskbar.css')){$flags+="/resource:$name,$name"}
-& "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" $flags "/out:$out" Boot.cs Desk.cs Catalog.cs Icons.cs WindowTasks.cs DockWindow.cs
+foreach($name in @('index.html','dock.html','style.css','cut.js','fx.js','app.js','taskbar.js','taskbar.css','files.js','files.css')){$flags+="/resource:$name,$name"}
+& "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" $flags "/out:$out" Boot.cs Desk.cs Catalog.cs Icons.cs WindowTasks.cs DockWindow.cs FileIndex.cs FileQuery.cs FilePane.cs
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 Get-Item $out | Select-Object Name,Length

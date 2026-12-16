@@ -160,6 +160,8 @@ function createTaskbar(compact=false){
  let errorTimer;
  if(compact){
    $('#dockHome').onclick=()=>send('home');
+   $('#dockHome').insertAdjacentHTML('afterend','<button id="dockSearch" title="搜索本机文件" aria-label="文件搜索"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="M15 15L22 22"/></svg></button>');
+   $('#dockSearch').onclick=()=>send('files');
    dock.insertAdjacentHTML('beforeend','<span id="dockError" hidden role="status"></span>');
    const mode=$('#dockMode');
    mode.title='退出 SHIFT! 全屏，恢复 Windows 任务栏';

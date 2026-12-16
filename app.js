@@ -117,7 +117,7 @@ function heading(){
 function draw(){
  document.body.classList.toggle('settings',!!panel);document.body.classList.toggle('reduce',prefs.reduce);
  drawNav();heading();
- actions.innerHTML=!panel?search('搜索全部')+btn('add','添加','plus','btn')+btn('layout','',prefs.list?'grid':'list','square','title="切换网格或列表" aria-label="切换布局"'):
+ actions.innerHTML=!panel?search('搜索入口')+btn('add','添加','plus','btn')+btn('layout','',prefs.list?'grid':'list','square','title="切换网格或列表" aria-label="切换布局"'):
  panel==='assign'?search('搜索应用和文件夹')+btn('refresh','重新扫描','refresh'):
  panel==='pages'?btn('new','新建页面','plus','btn red'):'';
  const input=$('#find');
@@ -137,7 +137,8 @@ function drawApps(){
  if(!list.some(i=>i.id===active))active=list[0]?.id||'';
  const n=list.length;
  bar.innerHTML='<span>'+(query?'在全部功能页中找到 <strong>'+n+'</strong> 个结果':'<strong>'+n+'</strong> 个入口')+'</span>'+
- (query?btn('clear','清除搜索','quit','line'):btn('assign','分配应用','move','line'));
+ '<div class="group"><button class="line" id="fileLaunch" data-op="files" title="搜索本机文件和文件夹 · Ctrl+F">'+svg('search')+'<span>文件搜索</span><kbd>Ctrl F</kbd></button>'+
+ (query?btn('clear','清除搜索','quit','line'):btn('assign','分配应用','move','line'))+'</div>';
  content.className=prefs.list?'list':'grid';
  content.innerHTML=list.map(i=>'<div role="button" tabindex="'+(active===i.id?'0':'-1')+'" class="tile '+(active===i.id?'active':'')+'" draggable="true" data-id="'+i.id+'" aria-label="打开 '+esc(i.name)+'" title="'+esc(i.name)+'">'+pic(i)+'<span class="appname">'+esc(i.name)+'</span>'+(prefs.list?'<span class="label">'+esc(titleOf(assigned(i)))+'</span><span class="label">'+esc(i.source)+'</span>':'')+
  '<button class="more" data-op="move" aria-label="分配 '+esc(i.name)+'" title="移动到其他功能页">'+svg('more')+'</button></div>').join('')||
@@ -232,6 +233,7 @@ function dialog(title,html,after){
  sound('open',.65)
 }
 function closeDialog(quiet=false){
+ files.close();
  overlay.hidden=true;overlay.replaceChildren();$('#sheet').inert=false;$('aside').inert=false;$('#runningDock').inert=false;
  if(oldFocus?.isConnected)oldFocus.focus({preventScroll:true});
  if(!quiet)sound('close',.65);
@@ -322,6 +324,7 @@ function launch(id){
 }
 function action(op,id,pg){
  if(!op)return;
+ if(op==='files'){files.show(q);return}
  if(['audio','reduce','minimize','layout'].includes(op)){
   if(op==='audio')$('#sound').click();
   else{
@@ -366,6 +369,8 @@ function action(op,id,pg){
  }
 }
 function receive(d){
+ if(d.type==='showFiles'){files.show('');return}
+ if(d.type.startsWith('file')){files.receive(d);return}
  if(d.type==='detached'){$('#runningDock').style.visibility=d.visible?'hidden':'';return}
  if(d.type==='runningList'){$('#taskList').click();return}
  if(d.type==='dockSound'){sound('pick',.75);return}
@@ -404,6 +409,10 @@ document.addEventListener('keydown',e=>{
  if(key==='Escape'){e.preventDefault();post('quit');return}
  if(e.isComposing)return;
  if(e.key==='F11'){e.preventDefault();if(!e.repeat)post('full');return}
+ if(e.ctrlKey&&key.toLowerCase()==='f'&&!e.altKey){
+    e.preventDefault();if(!e.repeat)files.show(panel?'':q);return;
+ }
+ if(files.keydown(e))return;
  if(tasks.keydown(e))return;
  if(!overlay.hidden){
     if(key==='Tab'){
@@ -489,6 +498,7 @@ $('#sound span').hidden=true;
 $('#handle').onmousedown=e=>{if(e.button===0)post('drag')};
 $('#handle').ondblclick=()=>post('size');
 media.addEventListener('change',()=>{if(media.matches)cut.finish();if(panel==='options')drawOptions()});
+const files=createFileSearch();
 const tasks=createTaskbar();
 updateClock();setInterval(updateClock,5000);draw();
 window.chrome.webview.addEventListener('message',e=>receive(e.data));post('ready');

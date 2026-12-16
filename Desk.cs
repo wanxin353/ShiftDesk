@@ -11,9 +11,10 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
-internal sealed class Desk : Form {
+internal sealed partial class Desk : Form {
     const string Origin="https://shift.local/";
     static readonly Dictionary<string,string> resources=new Dictionary<string,string>{
+        {"files.js","text/javascript; charset=utf-8"},{"files.css","text/css; charset=utf-8"},
         {"taskbar.js","text/javascript; charset=utf-8"},{"taskbar.css","text/css; charset=utf-8"},
         {"dock.html","text/html; charset=utf-8"},{"index.html","text/html; charset=utf-8"},{"style.css","text/css; charset=utf-8"},
         {"cut.js","text/javascript; charset=utf-8"},{"fx.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"}
@@ -52,6 +53,7 @@ internal sealed class Desk : Form {
 #endif
         view=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=BackColor};
         Controls.Add(view);
+        InitFiles();
         Shown+=async delegate{await StartWeb();};
         windowTimer.Tick+=delegate{PollWindows();};
         dockTimer.Tick+=delegate{
@@ -251,10 +253,11 @@ internal sealed class Desk : Form {
         if(op=="switch"){Send(new{type="dockSound"});SwitchWindow(id);return;}
         if(op=="quit"){BeginInvoke((Action)Close);return;}
         if(op=="full"){Dispatch("full","");return;}
-        if(op=="home"||op=="list"){
+        if(op=="home"||op=="list"||op=="files"){
             Activate();
             view.Focus();
             if(op=="list")Send(new{type="runningList"});
+            else if(op=="files")Send(new{type="showFiles"});
             else Send(new{type="dockSound"});
         }
     }
@@ -304,6 +307,7 @@ internal sealed class Desk : Form {
     }
     void Dispatch(string op,string id){
         if(op=="ready"){ready=true;UpdateDisplay();Scan();return;}
+        if(op.StartsWith("file",StringComparison.Ordinal)){FileDispatch(op,id);return;}
         if(op=="refresh"){Scan();return;}
         if(op=="switch"){SwitchWindow(id);return;}
         if(op=="quit"){BeginInvoke((Action)Close);return;}
@@ -355,6 +359,7 @@ internal sealed class Desk : Form {
     async Task Verify(){
         await Task.Delay(1800);
         await CheckBar(true);
+        await VerifyFileSearch();
         string root=Boot.Root;
         string js="JSON.stringify({title:document.title,body:document.body.innerText.slice(0,600),icons:[...document.images].map(x=>x.naturalWidth),errors:window.faults})";
         File.WriteAllText(Path.Combine(root,"report.json"),await core.ExecuteScriptAsync(js));

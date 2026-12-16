@@ -10,6 +10,16 @@ SHIFT! 是一款 Windows 全屏应用启动器。界面设计参考了 **《女�
 
 ![SHIFT! v1.1 全屏应用桌面与底部任务栏，窗口标题为演示数据](docs/taskbar.png)
 
+## 文件搜索
+
+按 **Ctrl + F** 查找本机文件和文件夹，或点击紧凑底栏上的放大镜。输入 `设计 *.pdf` 查找文件名含「设计」的 PDF，输入 `ext:c;h` 筛选源文件和头文件。也可以按磁盘、文件或文件夹筛选。
+
+![SHIFT! 文件搜索，窗口标题和文件路径为演示数据](docs/files.png)
+
+按 `Enter` 打开，`Ctrl + Enter` 在资源管理器中定位，`Ctrl + Shift + C` 复制路径。`Ctrl + K` 仍然只搜启动器入口。
+
+首次搜索时并行扫描本机固定磁盘，结果会逐步出现。后续先读本地缓存，再核对变化。无需安装 Everything、启动额外服务或授予管理员权限。搜索仅使用名称和路径，跳过无权访问的目录和目录链接。[查看支持的语法、索引范围与缓存位置](docs/guide.md#文件搜索)。
+
 ## 全屏切换窗口
 
 SHIFT! 启动时默认全屏。点击底部任务栏可以切换到已打开的窗口，已最小化的窗口会自动还原。同一应用的不同窗口分别显示。
@@ -37,6 +47,7 @@ SHIFT! 启动时默认全屏。点击底部任务栏可以切换到已打开的�
 | 左键单击 | 打开应用、文件夹或进入页面 |
 | 鼠标右键 | 关闭弹层、清除搜索或返回上一层 |
 | `Ctrl + K` | 搜索所有功能页 |
+| `Ctrl + F` | 搜索本机文件和文件夹 |
 | 方向键、`Enter`、空格 | 选择、打开或重新分配图标 |
 | `Page Up` / `Page Down` | 切换功能页 |
 | `F11` | 在全屏自定义任务栏和 Windows 工作区之间切换 |
@@ -75,7 +86,9 @@ cd ShiftDesk
 | --- | --- |
 | `Boot.cs`、`Desk.cs` | 启动、窗口控制、WebView2 与本机消息通信 |
 | `Catalog.cs`、`Icons.cs` | 索引入口、读取图标、启动应用 |
-| `WindowTasks.cs`、`taskbar.js`、`taskbar.css` | 枚举窗口、绘制全屏任务栏、还原与切换窗口 |
+| `FileIndex.cs`、`FileQuery.cs`、`FilePane.cs` | 并行扫描、缓存、文件名匹配和结果操作 |
+| `files.js`、`files.css` | 文件搜索、筛选、翻页和快捷键 |
+| `DockWindow.cs`、`WindowTasks.cs`、`taskbar.js`、`taskbar.css` | 枚举窗口、绘制全屏任务栏、还原与切换窗口 |
 | `index.html`、`style.css`、`app.js` | 界面、搜索、功能页和拖拽布局 |
 | `cut.js`、`fx.js` | 剪纸转场与合成音效 |
 | `build.ps1` | 构建正式版或测试版 |
