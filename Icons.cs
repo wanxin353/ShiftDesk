@@ -33,7 +33,7 @@ internal class Icons {
             return data;
         }finally{slots.Release();}
     }
-    static byte[] Read(string path){
+    internal static byte[] Read(string path){
         IShellItemImageFactory factory=null;
         IntPtr hb=IntPtr.Zero;
         try{

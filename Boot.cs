@@ -6,6 +6,10 @@ using System.Windows.Forms;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text;
+[assembly: AssemblyTitle("SHIFT!")]
+[assembly: AssemblyProduct("ShiftDesk")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 internal static class Boot {
     public const string Title = "SHIFT!  ·  桌面";
     public static readonly string Root =

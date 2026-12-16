@@ -227,12 +227,12 @@ function back(){
 function dialog(title,html,after){
  oldFocus=document.activeElement;overlay.hidden=false;
  overlay.innerHTML='<section role="dialog" aria-modal="true" aria-labelledby="dialogTitle"><div class="modhead"><h2 id="dialogTitle">'+esc(title)+'</h2>'+mini('cancel','quit','关闭此面板')+'</div>'+html+'</section>';
- $('#sheet').inert=true;$('aside').inert=true;
+ $('#sheet').inert=true;$('aside').inert=true;$('#runningDock').inert=true;
  if(after)after();else overlay.querySelector('button:not(.mini):not(:disabled)')?.focus();
  sound('open',.65)
 }
 function closeDialog(quiet=false){
- overlay.hidden=true;overlay.replaceChildren();$('#sheet').inert=false;$('aside').inert=false;
+ overlay.hidden=true;overlay.replaceChildren();$('#sheet').inert=false;$('aside').inert=false;$('#runningDock').inert=false;
  if(oldFocus?.isConnected)oldFocus.focus({preventScroll:true});
  if(!quiet)sound('close',.65);
 }
@@ -366,6 +366,7 @@ function action(op,id,pg){
  }
 }
 function receive(d){
+ if(d.type==='windows'||d.type==='display'){tasks.receive(d);return}
  if(d.type==='error'){toast(d.text);return}
  if(d.type==='opened'){if(!panel)toast('正在打开「'+d.name+'」');return}
  if(d.type!=='items')return;
@@ -399,7 +400,8 @@ document.addEventListener('keydown',e=>{
  const key=e.key;
  if(key==='Escape'){e.preventDefault();post('quit');return}
  if(e.isComposing)return;
- if(e.key==='F11'){e.preventDefault();post('full');return}
+ if(e.key==='F11'){e.preventDefault();if(!e.repeat)post('full');return}
+ if(tasks.keydown(e))return;
  if(!overlay.hidden){
     if(key==='Tab'){
       const controls=[...overlay.querySelectorAll('input,button:not(:disabled)')];
@@ -484,6 +486,7 @@ $('#sound span').hidden=true;
 $('#handle').onmousedown=e=>{if(e.button===0)post('drag')};
 $('#handle').ondblclick=()=>post('size');
 media.addEventListener('change',()=>{if(media.matches)cut.finish();if(panel==='options')drawOptions()});
+const tasks=createTaskbar();
 updateClock();setInterval(updateClock,5000);draw();
 window.chrome.webview.addEventListener('message',e=>receive(e.data));post('ready');
 

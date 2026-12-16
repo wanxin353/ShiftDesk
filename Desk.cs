@@ -14,6 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class Desk : Form {
     const string Origin="https://shift.local/";
     static readonly Dictionary<string,string> resources=new Dictionary<string,string>{
+        {"taskbar.js","text/javascript; charset=utf-8"},{"taskbar.css","text/css; charset=utf-8"},
         {"index.html","text/html; charset=utf-8"},{"style.css","text/css; charset=utf-8"},
         {"cut.js","text/javascript; charset=utf-8"},{"fx.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"}
     };
@@ -21,7 +22,11 @@ internal sealed class Desk : Form {
     WebView2 view;
     CoreWebView2 core;CoreWebView2Environment env;
     Catalog catalog;
-    bool scanning=false,picking=false,full=false,closing=false;
+    bool scanning=false,picking=false,full=true,closing=false;
+    readonly WindowTasks windows=new WindowTasks();
+    readonly Timer windowTimer=new Timer{Interval=850};
+    bool ready,reading,windowError,firstSnapshot;
+    int viewGeneration;
     Rectangle restore;
     int lastOpen;
     [DllImport("user32.dll")]static extern bool ReleaseCapture();
@@ -32,18 +37,22 @@ internal sealed class Desk : Form {
         FormBorderStyle=FormBorderStyle.None;
         StartPosition=FormStartPosition.Manual;
         BackColor=Color.FromArgb(13,13,16);
-        var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+        var screen=Screen.FromPoint(Cursor.Position);
+        var work=screen.WorkingArea;
         var w=(int)(work.Width*.84);var h=(int)(work.Height*.85);
         MinimumSize=new Size(Math.Min(work.Width,760),Math.Min(work.Height,510));
         restore=new Rectangle(work.X+(work.Width-w)/2,work.Y+(work.Height-h)/2,w,h);
-        Bounds=work;
+        Bounds=screen.Bounds;
 #if CHECK
         ShowInTaskbar=false;Opacity=0;Bounds=new Rectangle(0,0,1600,960);
 #endif
         view=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=BackColor};
         Controls.Add(view);
         Shown+=async delegate{await StartWeb();};
-        FormClosing+=delegate{closing=true;};
+        windowTimer.Tick+=delegate{PollWindows();};
+        Activated+=delegate{PollWindows();};
+        FormClosing+=delegate{closing=true;windowTimer.Stop();};
+        FormClosed+=delegate{windowTimer.Dispose();windows.Clear();};
         FormClosed+=delegate{view.Dispose();};
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key){
@@ -88,6 +97,10 @@ internal sealed class Desk : Form {
             string name=e.Request.Uri.StartsWith(Origin,StringComparison.Ordinal)?e.Request.Uri.Substring(Origin.Length):"";
             string mime="text/plain";byte[] data=null;
             if(resources.ContainsKey(name)){data=Boot.Asset(name);mime=resources[name];}
+            else if(name.StartsWith("window-icon/")&&full){
+                data=await windows.IconFor(name.Substring("window-icon/".Length));
+                mime="image/png";
+            }
             else if(name.StartsWith("icon/")&&catalog!=null){
                 Entry item;
                 if(catalog.Items.TryGetValue(name.Substring(5),out item)){
@@ -146,8 +159,47 @@ internal sealed class Desk : Form {
         }catch(Exception){Send(new{type="error",text="无法添加，请检查文件位置和权限"});}
         finally{picking=false;view.Focus();}
     }
+    void UpdateDisplay(){
+        ++viewGeneration;
+        windowTimer.Stop();
+        windows.Clear();
+        windowError=false;
+        firstSnapshot=true;
+        Send(new {type="display",full=full});
+        if(full){windowTimer.Start();PollWindows();}
+    }
+    async void PollWindows(){
+        if(!ready||!full||closing||reading||WindowState==FormWindowState.Minimized)return;
+        int generation=viewGeneration;
+        reading=true;
+        try{
+            var list=await Task.Run(()=>WindowTasks.Read());
+            if(closing||generation!=viewGeneration)return;
+            if(windows.Update(list)||windowError||firstSnapshot){
+                firstSnapshot=false;
+                Send(new{type="windows",windows=windows.Snapshot()});
+                windowError=false;
+            }
+        }catch(Exception){
+            if(!closing&&generation==viewGeneration&&!windowError){
+                windowError=true;
+                Send(new{type="windows",windows=new object[0],error=true});
+            }
+        }finally{reading=false;}
+    }
+    async void SwitchWindow(string id){
+        if(!full||closing||picking)return;
+        string error;
+        try{error=await windows.SwitchTo(id);}
+        catch(Exception){error="窗口暂时不可用";}
+        if(closing||!full)return;
+        if(error!=null&&ContainsFocus)Send(new{type="error",text=error});
+        PollWindows();
+    }
     void Dispatch(string op,string id){
-        if(op=="ready"||op=="refresh"){Scan();return;}
+        if(op=="ready"){ready=true;UpdateDisplay();Scan();return;}
+        if(op=="refresh"){Scan();return;}
+        if(op=="switch"){SwitchWindow(id);return;}
         if(op=="quit"){BeginInvoke((Action)Close);return;}
         if(op=="min"){WindowState=FormWindowState.Minimized;return;}
         if(op=="size"||op=="full"){
@@ -155,7 +207,7 @@ internal sealed class Desk : Form {
             if(op=="full"){full=!full;Bounds=full?screen.Bounds:screen.WorkingArea;}
             else if(Bounds==screen.WorkingArea&&!full){Bounds=restore;}
             else{full=false;Bounds=screen.WorkingArea;}
-            return;
+            UpdateDisplay();return;
         }
         if(op=="drag"&&!full&&Bounds!=Screen.FromControl(this).WorkingArea){
             ReleaseCapture();SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);restore=Bounds;return;
@@ -179,8 +231,14 @@ internal sealed class Desk : Form {
         }catch(Exception){Send(new{type="error",text="未能打开 "+item.name+"，请检查快捷方式或重新扫描"});}
     }
 #if CHECK
+    async Task CheckBar(bool expected){
+        string state=await core.ExecuteScriptAsync(
+            "document.body.classList.contains('withTasks') && !document.getElementById('runningDock').hidden");
+        if(full!=expected||state!=(expected?"true":"false"))throw new Exception("Incorrect taskbar state");
+    }
     async Task Verify(){
         await Task.Delay(1800);
+        await CheckBar(true);
         string root=Boot.Root;
         string js="JSON.stringify({title:document.title,body:document.body.innerText.slice(0,600),icons:[...document.images].map(x=>x.naturalWidth),errors:window.faults})";
         File.WriteAllText(Path.Combine(root,"report.json"),await core.ExecuteScriptAsync(js));
@@ -194,6 +252,12 @@ internal sealed class Desk : Form {
         await core.ExecuteScriptAsync("document.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
         await Task.Delay(550);
         File.WriteAllText(Path.Combine(root,"state.txt"),await core.ExecuteScriptAsync("JSON.stringify([panel,document.querySelectorAll('.tile').length,window.faults])"));
+        await core.ExecuteScriptAsync("document.getElementById('dockMode').click()");
+        await Task.Delay(400);
+        await CheckBar(false);
+        await core.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'F11',bubbles:true}))");
+        await Task.Delay(400);
+        await CheckBar(true);
         await core.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
         await Task.Delay(900); if(!closing){File.WriteAllText(Path.Combine(root,"esc-failed.txt"),"timeout");Close();}
     }

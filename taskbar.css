@@ -1,0 +1,99 @@
+/* In F11 mode the bottom row belongs to running windows, including on settings pages. */
+.withTasks{--dock:clamp(54px,7.75vh,112px)}
+.withTasks footer{display:none}
+.withTasks #sheet{bottom:calc(var(--dock) + 1.75vh)}
+.withTasks aside{bottom:calc(var(--dock) + 1.65vh)}
+.withTasks nav{gap:clamp(4px,1.08vh,18px);padding-block:.9em}
+.withTasks .navitem{height:clamp(32px,6.24vh,106px)}
+.withTasks #settings{height:clamp(30px,5.25vh,78px)}
+#runningDock{
+ position:absolute;left:0;right:0;bottom:0;height:var(--dock);z-index:16;
+ display:flex;align-items:center;gap:1.2em;background:var(--ink);color:var(--paper);
+ padding:0 1.7vw 0 1.25vw;border-top:.22em solid var(--red);
+}
+#runningDock:before{
+ content:"";position:absolute;left:0;bottom:100%;width:17%;height:.65em;
+ background:var(--paper);clip-path:polygon(0 48%,100% 0,97% 100%,0 100%);pointer-events:none;
+}
+#taskList{
+ flex:none;isolation:isolate;height:72%;padding:0 1.1em;gap:.62em;
+ color:var(--ink);font-size:1em;font-weight:900;
+}
+#taskList:before,#taskList:after{
+ content:"";position:absolute;inset:0;z-index:-1;
+ background:var(--paper);clip-path:polygon(4% 4%,100% 0,94% 96%,0 100%,4% 55%,0 62%);
+}
+#taskList:after{
+ inset:4% -3% -5% 1%;z-index:-2;background:var(--red);
+ clip-path:polygon(0 0,100% 11%,91% 100%,3% 94%);
+}
+#taskList b{font:italic 1.45em/1 Impact,"Arial Black",sans-serif;color:var(--red)}
+#taskList .expand{width:.95em;height:.95em;stroke-width:2.8}
+#taskList:hover:not(:disabled):before{background:var(--red)}
+#taskList:hover:not(:disabled),#taskList:hover:not(:disabled) b{color:var(--paper)}
+#taskList:disabled{opacity:.76}
+#runningStrip{display:flex;align-items:center;flex:1;min-width:0;height:100%}
+#taskItems{
+ display:flex;align-items:center;flex:1;gap:.46em;min-width:0;height:100%;
+ overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:0 .22em;
+}
+#taskItems:empty{display:none}
+#taskItems::-webkit-scrollbar{display:none}
+#taskPrev,#taskNext{height:75%;width:1.2em;flex:none;font:700 1.5em/1 Arial,sans-serif}
+#taskPrev:hover:not(:disabled),#taskNext:hover:not(:disabled){color:var(--red)}
+#noTasks{font-size:.89em;color:#cbc8c5}
+.running{isolation:isolate;min-width:0;gap:.67em;justify-content:flex-start;text-align:left}
+#taskItems .running{
+ flex:1 0 9.7em;max-width:15em;height:77%;color:var(--paper);
+ padding:0 .98em 0 .83em;font-size:.91em;outline-offset:0;
+}
+#taskItems .running:before{
+ content:"";position:absolute;inset:2% 0;z-index:-1;background:#29282e;
+ clip-path:polygon(5% 1%,100% 0,95% 100%,0 96%);
+ transition:background-color .1s,transform .12s;
+}
+#taskItems .running:after{
+ content:"";position:absolute;left:.8em;bottom:0;width:2.6em;height:3px;
+ background:var(--red);transform:skew(-28deg);
+}
+.taskTitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.taskIcon{position:relative;display:grid;place-items:center;flex:none;width:1.95em;height:1.95em}
+.taskIcon img{width:100%;height:100%;position:absolute;inset:0;object-fit:contain}
+.taskIcon.hasIcon svg{display:none}
+#taskItems .minimized:after{background:#c1bec5;width:1.15em}
+#taskItems .minimized .taskTitle{color:#dbd7d5}
+#taskItems .taskState{display:none}
+#taskItems .minimized .taskState{
+ display:block;position:absolute;right:9%;bottom:16%;width:.65em;
+ height:2px;background:currentColor;font-size:1em;overflow:hidden;text-indent:-40em;
+}
+#taskItems .running:is(:hover,:focus-visible):before{
+ transform:scaleY(1.09) rotate(-1deg);background:var(--paper);
+}
+#taskItems .running:is(:hover,:focus-visible),
+#taskItems .running:is(:hover,:focus-visible) .taskTitle{color:var(--ink)}
+#taskItems .running:is(:hover,:focus-visible):after{background:var(--red);width:64%}
+#dockMode{flex:none;font-size:.87em;height:75%;gap:.62em}
+#dockMode kbd{background:var(--paper);color:var(--ink);font-size:1em;transform:skew(-8deg)}
+#dockMode:hover kbd{color:var(--paper);background:var(--red)}
+#overlay section:has(#windowPicker){width:min(46em,86vw)}
+#overlay section:has(#windowPicker) .search{margin:1.3em 0 .76em;width:100%;transform:none}
+#windowQuery{transform:none}
+#windowPicker{max-height:48vh;overflow:auto;padding:.25em}
+#windowPicker .running{width:100%;height:auto;min-height:3.38em;padding:.45em .82em;border-bottom:1px solid #d6d1c8}
+#windowPicker .running:is(:hover,:focus-visible){color:var(--paper);background:var(--ink)}
+#windowPicker .taskTitle{white-space:normal;overflow-wrap:anywhere;flex:1}
+#windowPicker .taskState{color:#a01222;font-size:.8em}
+#windowPicker .running:is(:hover,:focus-visible) .taskState{color:#ff91a2}
+#windowHint{color:var(--dim);font-size:.9em}
+@media(max-width:920px),(max-height:615px){
+ #runningDock{gap:.68em}
+ #taskList{padding:0 .95em;font-size:.94em}
+ #taskList .ico:first-child,#dockMode span{display:none}
+ #taskItems .running{flex-basis:9em;max-width:13em}
+ .withTasks nav{padding-block:.64em}
+}
+@media(max-width:680px){
+ #taskList .expand{display:none}
+ #taskItems .running{flex-basis:7.9em}
+}
