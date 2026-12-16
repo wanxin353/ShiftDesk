@@ -97,3 +97,32 @@
  #taskList .expand{display:none}
  #taskItems .running{flex-basis:7.9em}
 }
+/* The companion uses the strip already reserved below maximized windows. */
+#dockHome{display:none}
+.compact{--dock:100vh;font-size:clamp(10px,30vh,17px)}
+.compact #runningDock{gap:.84em;padding:0 1vw;border-top-width:clamp(1px,5vh,3px)}
+.compact #dockHome{
+ display:inline-flex;flex:none;height:84%;gap:.02em;padding:0 .42em;
+ font:italic 1.55em/1 Impact,"Arial Black",sans-serif;letter-spacing:.025em;
+ color:var(--ink);background:var(--paper);clip-path:polygon(5% 10%,100% 0,92% 95%,0 100%);
+}
+.compact #dockHome span{color:var(--red)}
+.compact #dockHome:hover{background:var(--red);color:var(--paper)}
+.compact #dockHome:hover span{color:var(--ink)}
+.compact #taskList{font-size:.93em}
+.compact #taskItems .running{height:86%;font-size:.98em;flex-basis:10em}
+.compact #taskItems .running[data-current]:before{background:var(--red)}
+.compact #taskItems .running[data-current]:is(:hover,:focus-visible):before{background:var(--paper)}
+.compact #taskItems .running[data-current]:after{width:56%;background:var(--paper)}
+.compact #taskItems .running[data-current]:hover:after{background:var(--red)}
+.compact #dockMode{gap:.38em;font-size:.93em}
+.compact #dockMode:hover{color:var(--red)}
+.compact #dockMode span{display:inline}
+#dockError{position:absolute;right:1vw;top:5%;height:90%;display:flex;align-items:center;background:var(--paper);color:var(--ink);padding:0 1em;border-left:.5em solid var(--red);font-weight:700;pointer-events:none}
+@media(max-width:720px){
+ .compact #dockMode span,.compact #taskList span{display:none}
+ .compact #runningDock{gap:.38em}
+ .compact #taskList{padding:0 .55em}
+ .compact #taskItems .running{flex-basis:8.5em}
+}
+@media(prefers-reduced-motion:reduce){#taskItems .running:before{transition:none}}

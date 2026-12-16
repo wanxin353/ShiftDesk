@@ -2,8 +2,25 @@
 
 // Window IDs are short-lived native tokens. Titles stay in the DOM as text.
 // Never rebuild the launcher or persist any window state during a refresh.
-function createTaskbar(){
- const dock=$('#runningDock'), strip=$('#runningStrip'), rail=$('#taskItems');
+function createTaskbar(compact=false){
+ const $=q=>document.querySelector(q);
+ const send=(op,id='')=>window.chrome.webview.postMessage({op,id});
+ const dock=$('#runningDock');
+ dock.innerHTML=`
+    <button id="dockHome" title="返回 SHIFT! 桌面" aria-label="返回 SHIFT! 桌面">SHIFT<span>!</span></button>
+    <button id="taskList" title="查看全部窗口" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 7H17V20H3ZM8 3H21V15M6 11H14"/></svg>
+      <span>运行中</span><b id="taskCount">00</b>
+      <svg viewBox="0 0 16 16" class="ico expand" aria-hidden="true"><path d="M3 10L8 5 13 10"/></svg>
+    </button>
+    <div id="runningStrip">
+      <button id="taskPrev" aria-label="向左滚动任务栏" hidden>‹</button>
+      <div id="taskItems" role="group" aria-label="点击切换窗口"></div>
+      <span id="noTasks">正在读取窗口…</span>
+      <button id="taskNext" aria-label="向右滚动任务栏" hidden>›</button>
+    </div>
+    <button id="dockMode" title="退出全屏，显示 Windows 任务栏"><kbd>F11</kbd><span>退出全屏</span></button>`;
+ const strip=$('#runningStrip'), rail=$('#taskItems');
  const all=$('#taskList'), prev=$('#taskPrev'), next=$('#taskNext'), empty=$('#noTasks');
  let windows=[],failed=false,refreshFrame=0;
 
@@ -25,13 +42,13 @@ function createTaskbar(){
  function switchTo(id){
    if(!windows.some(w=>w.id===id))return;
    if($('#windowPicker'))closeDialog(true);
-   sound('pick',.75);
-   post('switch',id);
+   if(!compact)sound('pick',.75);
+   send('switch',id);
  }
  function windowButton(w){
    const b=document.createElement('button');
    b.type='button';b.dataset.windowId=w.id;b.className='running';
-   b.innerHTML='<span class="taskIcon">'+svg('system')+'</span><span class="taskTitle" dir="auto"></span><span class="taskState"></span>';
+   b.innerHTML='<span class="taskIcon"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 4H21V17H3ZM8 21H16M12 17V21"/></svg></span><span class="taskTitle" dir="auto"></span><span class="taskState"></span>';
    const img=new Image();
    img.alt='';img.draggable=false;
    img.onload=()=>img.parentElement?.classList.add('hasIcon');
@@ -112,9 +129,27 @@ function createTaskbar(){
      return;
    }
    if(dock.hidden)return;
+   if(data.type==='active'){
+     for(const btn of rail.children){
+       const current=btn.dataset.windowId===data.id;
+       btn.toggleAttribute('data-current',current);
+       if(current){
+         btn.setAttribute('aria-current','true');
+         btn.scrollIntoView({block:'nearest',inline:'nearest'});
+       }else btn.removeAttribute('aria-current');
+     }
+     return;
+   }
+   if(data.type==='error'){
+     const note=$('#dockError');
+     note.textContent=data.text;note.hidden=false;
+     clearTimeout(errorTimer);
+     errorTimer=setTimeout(()=>note.hidden=true,2800);
+     return;
+   }
    windows=data.windows.filter(w=>/^[a-f0-9]{32}$/.test(w.id));
    failed=!!data.error;
-   $('#taskCount').textContent=number(windows.length);
+   $('#taskCount').textContent=String(windows.length).padStart(2,'0');
    all.disabled=!windows.length;
    all.setAttribute('aria-label','查看全部 '+windows.length+' 个运行窗口');
    empty.hidden=windows.length>0;
@@ -122,8 +157,23 @@ function createTaskbar(){
    sync(rail,windows);
    filterList();markSize();
  }
- all.onclick=showList;
- $('#dockMode').onclick=()=>post('full');
+ let errorTimer;
+ if(compact){
+   $('#dockHome').onclick=()=>send('home');
+   dock.insertAdjacentHTML('beforeend','<span id="dockError" hidden role="status"></span>');
+   const mode=$('#dockMode');
+   mode.title='退出 SHIFT! 全屏，恢复 Windows 任务栏';
+   mode.setAttribute('aria-label',mode.title);
+   mode.innerHTML='<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4H21V20H3ZM3 15H21M6 17.5H9M17 17.5H18"/></svg><span>系统栏</span>';
+   all.onclick=()=>send('list');
+   document.addEventListener('contextmenu',e=>{e.preventDefault();send('home')});
+   document.addEventListener('keydown',e=>{
+     if(e.key==='Escape'||e.key==='F11'){
+       e.preventDefault();if(!e.repeat)send(e.key==='Escape'?'quit':'full');
+     }else keydown(e);
+   });
+ }else all.onclick=showList;
+ $('#dockMode').onclick=()=>send('full');
  prev.onclick=()=>rail.scrollBy({left:-Math.max(150,rail.clientWidth*.78)});
  next.onclick=()=>rail.scrollBy({left:Math.max(150,rail.clientWidth*.78)});
  rail.addEventListener('scroll',arrows,{passive:true});
@@ -135,4 +185,10 @@ function createTaskbar(){
  },{passive:false});
  new ResizeObserver(markSize).observe(strip);
  return {receive,keydown};
+}
+
+if(document.body.classList.contains('compact')){
+ const bar=createTaskbar(true);
+ window.chrome.webview.addEventListener('message',e=>bar.receive(e.data));
+ window.chrome.webview.postMessage({op:'ready'});
 }

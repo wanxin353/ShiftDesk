@@ -366,6 +366,9 @@ function action(op,id,pg){
  }
 }
 function receive(d){
+ if(d.type==='detached'){$('#runningDock').style.visibility=d.visible?'hidden':'';return}
+ if(d.type==='runningList'){$('#taskList').click();return}
+ if(d.type==='dockSound'){sound('pick',.75);return}
  if(d.type==='windows'||d.type==='display'){tasks.receive(d);return}
  if(d.type==='error'){toast(d.text);return}
  if(d.type==='opened'){if(!panel)toast('正在打开「'+d.name+'」');return}
@@ -489,4 +492,3 @@ media.addEventListener('change',()=>{if(media.matches)cut.finish();if(panel==='o
 const tasks=createTaskbar();
 updateClock();setInterval(updateClock,5000);draw();
 window.chrome.webview.addEventListener('message',e=>receive(e.data));post('ready');
-

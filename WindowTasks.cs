@@ -107,6 +107,10 @@ internal sealed class WindowTasks {
         live=next;
         return changed;
     }
+    internal string ActiveId(IntPtr handle){
+        var w=live.FirstOrDefault(x=>x.handle==handle);
+        return w==null?"":w.id;
+    }
     internal object Snapshot(){
         return live.Select(w=>new {w.id,w.title,w.minimized}).ToArray();
     }

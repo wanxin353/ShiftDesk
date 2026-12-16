@@ -15,7 +15,7 @@ internal sealed class Desk : Form {
     const string Origin="https://shift.local/";
     static readonly Dictionary<string,string> resources=new Dictionary<string,string>{
         {"taskbar.js","text/javascript; charset=utf-8"},{"taskbar.css","text/css; charset=utf-8"},
-        {"index.html","text/html; charset=utf-8"},{"style.css","text/css; charset=utf-8"},
+        {"dock.html","text/html; charset=utf-8"},{"index.html","text/html; charset=utf-8"},{"style.css","text/css; charset=utf-8"},
         {"cut.js","text/javascript; charset=utf-8"},{"fx.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"}
     };
     readonly JavaScriptSerializer serializer=new JavaScriptSerializer{MaxJsonLength=8388608};
@@ -25,6 +25,10 @@ internal sealed class Desk : Form {
     bool scanning=false,picking=false,full=true,closing=false;
     readonly WindowTasks windows=new WindowTasks();
     readonly Timer windowTimer=new Timer{Interval=850};
+    DockWindow dock;
+    const int DockIdleMs=200;
+    readonly Timer dockTimer=new Timer{Interval=DockIdleMs};
+    int dockTransition;
     bool ready,reading,windowError,firstSnapshot;
     int viewGeneration;
     Rectangle restore;
@@ -50,9 +54,19 @@ internal sealed class Desk : Form {
         Controls.Add(view);
         Shown+=async delegate{await StartWeb();};
         windowTimer.Tick+=delegate{PollWindows();};
-        Activated+=delegate{PollWindows();};
-        FormClosing+=delegate{closing=true;windowTimer.Stop();};
-        FormClosed+=delegate{windowTimer.Dispose();windows.Clear();};
+        dockTimer.Tick+=delegate{
+            if(dockTimer.Interval!=DockIdleMs&&unchecked((uint)(Environment.TickCount-dockTransition))>=320)
+                dockTimer.Interval=DockIdleMs;
+            SyncDock();
+        };
+        Activated+=delegate{HideDock();PollWindows();};
+        Deactivate+=delegate{SyncDock(true);};
+        Resize+=delegate{if(WindowState==FormWindowState.Minimized)HideDock();};
+        FormClosing+=delegate{closing=true;windowTimer.Stop();dockTimer.Stop();};
+        FormClosed+=delegate{
+            if(dock!=null)dock.Dispose();
+            dockTimer.Dispose();windowTimer.Dispose();windows.Clear();
+        };
         FormClosed+=delegate{view.Dispose();};
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key){
@@ -62,34 +76,62 @@ internal sealed class Desk : Form {
         }
         return base.ProcessCmdKey(ref msg,key);
     }
+    void Configure(WebView2 browser,string page,Action<string,string> dispatch){
+        var client=browser.CoreWebView2;
+        var s=client.Settings;
+        s.AreDevToolsEnabled=false;s.AreDefaultContextMenusEnabled=false;
+        s.IsZoomControlEnabled=false;s.AreBrowserAcceleratorKeysEnabled=false;
+        s.IsStatusBarEnabled=false;s.IsBuiltInErrorPageEnabled=false;
+        s.IsGeneralAutofillEnabled=false;s.IsPasswordAutosaveEnabled=false;
+        s.AreHostObjectsAllowed=false;s.IsWebMessageEnabled=true;
+        browser.AllowExternalDrop=false;
+        client.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+        client.WebResourceRequested+=Serve;
+        client.NavigationStarting+=(o,e)=>e.Cancel=e.Uri!=Origin+page;
+        client.NewWindowRequested+=(o,e)=>e.Handled=true;
+        client.PermissionRequested+=(o,e)=>e.State=CoreWebView2PermissionState.Deny;
+        client.DownloadStarting+=(o,e)=>e.Cancel=true;
+        client.WebMessageReceived+=(o,e)=>{
+            if(e.Source!=Origin+page||closing)return;
+            try{
+                var m=serializer.Deserialize<Dictionary<string,string>>(e.WebMessageAsJson);
+                if(m.ContainsKey("op"))dispatch(m["op"],m.ContainsKey("id")?m["id"]:"");
+            }catch(Exception){Send(new {type="error",text="未能完成操作，请重试"});}
+        };
+        client.Navigate(Origin+page);
+    }
     async Task StartWeb(){
         try{
             env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Boot.Root,"webview"));
             if(closing)return;
             await view.EnsureCoreWebView2Async(env);
+            if(closing)return;
             core=view.CoreWebView2;
-            var s=core.Settings;
-            s.AreDevToolsEnabled=false;s.AreDefaultContextMenusEnabled=false;
-            s.IsZoomControlEnabled=false;s.AreBrowserAcceleratorKeysEnabled=false;
-            s.IsStatusBarEnabled=false;s.IsBuiltInErrorPageEnabled=false;
-            s.IsGeneralAutofillEnabled=false;s.IsPasswordAutosaveEnabled=false;
-            s.AreHostObjectsAllowed=false;s.IsWebMessageEnabled=true;
-            view.AllowExternalDrop=false;
-            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested+=Serve;
-            core.NavigationStarting+=(o,e)=>e.Cancel=e.Uri!=Origin+"index.html";
-            core.NewWindowRequested+=(o,e)=>e.Handled=true;
-            core.PermissionRequested+=(o,e)=>e.State=CoreWebView2PermissionState.Deny;
-            core.DownloadStarting+=(o,e)=>e.Cancel=true;
-            core.WebMessageReceived+=(o,e)=>{
-                if(e.Source!=Origin+"index.html"||closing)return;
-                try{
-                    var m=serializer.Deserialize<Dictionary<string,string>>(e.WebMessageAsJson);
-                    if(m.ContainsKey("op")) Dispatch(m["op"],m.ContainsKey("id")?m["id"]:"");
-                }catch(Exception){Send(new {type="error",text="未能完成操作，请重试"});}
+            Configure(view,"index.html",Dispatch);
+            view.Focus();
+        }catch(Exception ex){if(!closing){Boot.Error(ex);Close();}return;}
+        try{
+            dock=new DockWindow(Screen.FromControl(this));
+#if CHECK
+            dock.Opacity=0;
+#endif
+            // Create the host without showing or activating it during startup.
+            var handle=dock.Handle;
+            await dock.Browser.EnsureCoreWebView2Async(env);
+            if(closing)return;
+            Configure(dock.Browser,"dock.html",DockDispatch);
+            dock.Browser.CoreWebView2.ProcessFailed+=(o,e)=>{
+                if(!closing&&e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){
+                    dock.Ready=false;
+                    HideDock();
+                    dock.Browser.Reload();
+                }
             };
-            core.Navigate(Origin+"index.html");view.Focus();
-        }catch(Exception ex){Boot.Error(ex);Close();}
+        }catch(Exception){
+            if(closing)return;
+            if(dock!=null){dock.Dispose();dock=null;}
+            Send(new {type="error",text="外部任务栏加载失败，请重启 SHIFT!"});
+        }
     }
     async void Serve(object sender,CoreWebView2WebResourceRequestedEventArgs e){
         var token=e.GetDeferral();
@@ -159,14 +201,72 @@ internal sealed class Desk : Form {
         }catch(Exception){Send(new{type="error",text="无法添加，请检查文件位置和权限"});}
         finally{picking=false;view.Focus();}
     }
+    void SendDock(object data){
+        if(!closing&&dock!=null&&dock.Ready)
+            dock.Browser.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(data));
+    }
+    void SendBoth(object data){Send(data);SendDock(data);}
+    void HideDock(){
+        if(dock==null||!dock.Visible)return;
+        dock.Hide();
+        dock.ActiveId=null;
+        Send(new{type="detached",visible=false});
+    }
+    void SyncDock(bool leaving=false){
+        if(closing||dock==null||!dock.Ready)return;
+        var foreground=DockWindow.GetForegroundWindow();
+        if(!ready||!full||picking||!Visible||WindowState==FormWindowState.Minimized||
+           (!leaving&&foreground==Handle)){
+            HideDock();return;
+        }
+        var screen=Screen.FromControl(this);
+        if(DockWindow.ShouldYield(Handle,foreground,screen.Bounds)){
+            HideDock();return;
+        }
+        // Explorer may bring its band forward just after focus changes.
+        // Check on the next message and at frame intervals only during handoff.
+        if(leaving){
+            dockTransition=Environment.TickCount;
+            dockTimer.Interval=15;
+            BeginInvoke((Action)(()=>SyncDock()));
+        }
+        bool wasVisible=dock.Visible;
+        dock.Present(screen);
+        if(!wasVisible)Send(new{type="detached",visible=true});
+        var active=windows.ActiveId(foreground);
+        if(active!=dock.ActiveId){
+            dock.ActiveId=active;
+            SendDock(new{type="active",id=active});
+        }
+    }
+    void DockDispatch(string op,string id){
+        if(op=="ready"){
+            dock.Ready=true;
+            SendDock(new{type="display",full=full});
+            if(full)SendDock(new{type="windows",windows=windows.Snapshot()});
+            SyncDock();return;
+        }
+        // This view can only use the running-window controls.
+        if(!full||!dock.Visible||picking)return;
+        if(op=="switch"){Send(new{type="dockSound"});SwitchWindow(id);return;}
+        if(op=="quit"){BeginInvoke((Action)Close);return;}
+        if(op=="full"){Dispatch("full","");return;}
+        if(op=="home"||op=="list"){
+            Activate();
+            view.Focus();
+            if(op=="list")Send(new{type="runningList"});
+            else Send(new{type="dockSound"});
+        }
+    }
     void UpdateDisplay(){
         ++viewGeneration;
-        windowTimer.Stop();
+        windowTimer.Stop();dockTimer.Stop();
+        HideDock();
         windows.Clear();
         windowError=false;
         firstSnapshot=true;
-        Send(new {type="display",full=full});
-        if(full){windowTimer.Start();PollWindows();}
+        SendBoth(new {type="display",full=full});
+        if(full){windowTimer.Start();dockTimer.Start();PollWindows();}
     }
     async void PollWindows(){
         if(!ready||!full||closing||reading||WindowState==FormWindowState.Minimized)return;
@@ -177,23 +277,29 @@ internal sealed class Desk : Form {
             if(closing||generation!=viewGeneration)return;
             if(windows.Update(list)||windowError||firstSnapshot){
                 firstSnapshot=false;
-                Send(new{type="windows",windows=windows.Snapshot()});
+                SendBoth(new{type="windows",windows=windows.Snapshot()});
                 windowError=false;
+                SyncDock();
             }
         }catch(Exception){
             if(!closing&&generation==viewGeneration&&!windowError){
                 windowError=true;
-                Send(new{type="windows",windows=new object[0],error=true});
+                SendBoth(new{type="windows",windows=new object[0],error=true});
             }
         }finally{reading=false;}
     }
     async void SwitchWindow(string id){
         if(!full||closing||picking)return;
         string error;
+        SyncDock(true);
         try{error=await windows.SwitchTo(id);}
         catch(Exception){error="窗口暂时不可用";}
         if(closing||!full)return;
-        if(error!=null&&ContainsFocus)Send(new{type="error",text=error});
+        SyncDock();
+        if(error!=null){
+            if(ContainsFocus)Send(new{type="error",text=error});
+            else if(dock!=null&&dock.Visible)SendDock(new{type="error",text=error});
+        }
         PollWindows();
     }
     void Dispatch(string op,string id){
@@ -235,6 +341,16 @@ internal sealed class Desk : Form {
         string state=await core.ExecuteScriptAsync(
             "document.body.classList.contains('withTasks') && !document.getElementById('runningDock').hidden");
         if(full!=expected||state!=(expected?"true":"false"))throw new Exception("Incorrect taskbar state");
+        if(dock==null||!dock.Ready||!dock.TopMost||dock.ShowInTaskbar)
+            throw new Exception("Companion taskbar did not initialize");
+        var other=await dock.Browser.CoreWebView2.ExecuteScriptAsync(
+            "document.body.classList.contains('compact') && !document.getElementById('runningDock').hidden");
+        if(other!=state||(!expected&&dock.Visible))throw new Exception("Taskbar modes out of sync");
+        var screen=Screen.FromControl(this);
+        var strip=DockWindow.Strip(screen);
+        if(strip.Bottom!=screen.Bounds.Bottom||strip.Width!=screen.Bounds.Width||
+            (screen.Bounds.Bottom-screen.WorkingArea.Bottom>=8&&strip.Top!=screen.WorkingArea.Bottom))
+            throw new Exception("Taskbar outside the reserved strip");
     }
     async Task Verify(){
         await Task.Delay(1800);

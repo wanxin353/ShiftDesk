@@ -44,22 +44,8 @@
    </div>
   </main>
   <footer><span id="summary"></span><span id="keys"></span></footer>
-  <section id="runningDock" aria-label="正在运行的窗口" hidden>
-    <button id="taskList" title="查看全部窗口" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 7H17V20H3ZM8 3H21V15M6 11H14"/></svg>
-      <span>运行中</span><b id="taskCount">00</b>
-      <svg viewBox="0 0 16 16" class="ico expand" aria-hidden="true"><path d="M3 10L8 5 13 10"/></svg>
-    </button>
-    <div id="runningStrip">
-      <button id="taskPrev" aria-label="向左滚动任务栏" hidden>‹</button>
-      <div id="taskItems" role="group" aria-label="点击切换窗口"></div>
-      <span id="noTasks">正在读取窗口…</span>
-      <button id="taskNext" aria-label="向右滚动任务栏" hidden>›</button>
-    </div>
-    <button id="dockMode" title="退出全屏，显示 Windows 任务栏"><kbd>F11</kbd><span>退出全屏</span></button>
-  </section>
+  <section id="runningDock" aria-label="正在运行的窗口" hidden></section>
   <div id="overlay" hidden></div><div id="toast" role="status"></div>
  </div>
  <script src="cut.js"></script><script src="fx.js"></script><script src="taskbar.js"></script><script src="app.js"></script>
 </body></html>
-
