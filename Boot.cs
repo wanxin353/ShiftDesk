@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 [assembly: AssemblyTitle("SHIFT!")]
 [assembly: AssemblyProduct("ShiftDesk")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 internal static class Boot {
     public const string Title = "SHIFT!  ·  桌面";
     public static readonly string Root =

@@ -8,13 +8,14 @@ using System.Runtime.InteropServices;
 using CancelSource=System.Threading.CancellationTokenSource;
 
 internal sealed partial class Desk {
+    const uint FileIdleMs=10000;
     FileIndex fileIndex;
     FileQuery.Results currentFiles;
     FileQuery fileQuery;
     CancelSource searchCancel;
     readonly Timer fileTimer=new Timer{Interval=700};
     int fileVersion=-1,requestNumber,filePage,closedTick;
-    bool filesVisible;
+    bool filesVisible,filesPaused;
     string previousStatus;
     sealed class Request {
         public string text {get;set;}
@@ -25,24 +26,48 @@ internal sealed partial class Desk {
     }
     void InitFiles(){
         fileTimer.Tick+=delegate{
-            if(filesVisible)UpdateFiles();
+            if(filesVisible&&!filesPaused)UpdateFiles();
             else if(fileIndex!=null&&(fileIndex.Phase=="ready"||fileIndex.Phase=="error")&&
-                    unchecked((uint)(Environment.TickCount-closedTick))>180000)ReleaseIndex();
+                    unchecked((uint)(Environment.TickCount-closedTick))>=FileIdleMs)ReleaseIndex(true);
         };
         FormClosing+=delegate{ReleaseIndex();fileTimer.Dispose();};
     }
-    void ReleaseIndex(){
-        fileTimer.Stop();
-        CancelQuery();
-        if(fileIndex!=null){fileIndex.Dispose();fileIndex=null;}
+    void EnsureIndex(){
+        if(fileIndex!=null)return;
+#if CHECK
+        var dir=Path.Combine(Boot.Root,"sample-files");
+        Directory.CreateDirectory(dir);
+        var data=Path.Combine(Boot.Root,"index");
+        Directory.CreateDirectory(data);
+        fileIndex=new FileIndex(data,dir);
+#else
+        fileIndex=new FileIndex(Boot.Root);
+#endif
     }
-    void CancelQuery(){
+    void PauseFiles(bool pause){
+        if(closing||!filesVisible||pause==filesPaused)return;
+        filesPaused=pause;
+        if(pause){closedTick=Environment.TickCount;return;}
+        EnsureIndex();
+        previousStatus=null;
+        fileTimer.Start();
+        UpdateFiles();
+    }
+    void ReleaseIndex(bool trim=false){
+        fileTimer.Stop();
+        // A background search keeps only its query and one page of results.
+        CancelQuery(trim&&filesVisible);
+        if(fileIndex!=null){fileIndex.Stop(trim);fileIndex=null;}
+    }
+    void CancelQuery(bool keepPage=false){
         if(searchCancel!=null){searchCancel.Cancel();searchCancel=null;}
-        fileQuery=null;currentFiles=null;fileVersion=-1;
+        if(!keepPage){fileQuery=null;currentFiles=null;}
+        fileVersion=-1;
     }
     void UpdateFiles(){
         if(closing||fileIndex==null||!filesVisible)return;
         string phase=fileIndex.Phase;
+        if(phase=="starting")return;
         int total=fileIndex.Count;
         bool watch=fileIndex.WatchWarning,cache=fileIndex.CacheWarning;
         string status=phase+total+watch+cache+String.Join("",fileIndex.Roots);
@@ -50,6 +75,7 @@ internal sealed partial class Desk {
             previousStatus=status;
             Send(new{type="fileStatus",phase,total,watch,cache,drives=fileIndex.Roots});
         }
+        if(currentFiles!=null&&fileVersion<0&&phase=="loading")return;
         if(fileQuery!=null&&searchCancel==null&&fileVersion!=fileIndex.Version)FindFiles();
     }
     async void FindFiles(){
@@ -88,24 +114,16 @@ internal sealed partial class Desk {
     }
     void FileDispatch(string op,string id){
         if(op=="fileStart"){
-            if(fileIndex==null){
-#if CHECK
-                var dir=Path.Combine(Boot.Root,"sample-files");
-                Directory.CreateDirectory(dir);
-                var data=Path.Combine(Boot.Root,"index");
-                Directory.CreateDirectory(data);
-                fileIndex=new FileIndex(data,dir);
-#else
-                fileIndex=new FileIndex(Boot.Root);
-#endif
-            }
-            filesVisible=true;previousStatus=null;
+            EnsureIndex();
+            filesVisible=true;filesPaused=false;previousStatus=null;
             CancelQuery();fileTimer.Start();UpdateFiles();return;
         }
-        if(!filesVisible||fileIndex==null)return;
+        if(!filesVisible)return;
         if(op=="fileStop"){
             filesVisible=false;closedTick=Environment.TickCount;CancelQuery();return;
         }
+        if(fileIndex==null)PauseFiles(false);
+        if(fileIndex==null)return;
         if(op=="fileRefresh"){fileIndex.Refresh();return;}
         if(op=="fileQuery"){
             var r=serializer.Deserialize<Request>(id);
@@ -143,7 +161,23 @@ internal sealed partial class Desk {
         }
         throw new Exception("File search timeout: "+condition);
     }
+    static void VerifyFilePages(){
+        // Exercise the deep-page path across both exact/prefix and prefix/infix boundaries.
+        var items=Enumerable.Range(0,2003).Select(i=>new FileIndex.Item(
+            (i%3==0?"x-test-":i%3==1?"Test.":"TEST-")+(i%11==0?"示例":"")+i+".PDF",false)).ToArray();
+        var snapshot=new[]{new FileIndex.Folder(@"C:\Sample\",items,1)};
+        var expected=items.OrderBy(x=>x.Name[0]=='x'?2:x.Name[4]=='.'?0:1).Select(x=>x.Name).ToArray();
+        var query=new FileQuery("test *.pdf","file","");
+        foreach(int page in new[]{0,7,8,11,22,33,1000000}){
+            var results=query.Search(snapshot,page,System.Threading.CancellationToken.None);
+            int target=Math.Min(page,(items.Length-1)/FileQuery.PageSize);
+            if(results.Total!=items.Length||results.Page!=target||
+               !results.Rows.Select(r=>r.name).SequenceEqual(expected.Skip(target*FileQuery.PageSize).Take(FileQuery.PageSize)))
+                throw new Exception("Incorrect file search page "+page);
+        }
+    }
     async Task VerifyFileSearch(){
+        VerifyFilePages();
         await core.ExecuteScriptAsync("document.getElementById('fileLaunch').click()");
         await WaitFiles("document.querySelector('#indexState')?.textContent.includes('就绪')");
         string token="shift"+Guid.NewGuid().ToString("N").Substring(0,10);

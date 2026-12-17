@@ -18,7 +18,9 @@ internal sealed class FileQuery {
     struct Hit {internal FileIndex.Folder Parent;internal int Index;}
     readonly List<string> words=new List<string>(),paths=new List<string>();
     readonly List<string> extensions=new List<string>();
-    readonly ulong mask;
+    readonly uint mask;
+    readonly bool fast;
+    readonly string[] upperWords;
     readonly string drive;
     readonly string suffix;
     readonly int kind;
@@ -46,6 +48,9 @@ internal sealed class FileQuery {
             else{words.Add(t);mask|=FileIndex.Item.Mask(t);}
         }
         if(extensions.Count>0)mask|=FileIndex.Item.Mask(".");
+        upperWords=words.Select(w=>w.ToUpperInvariant()).ToArray();
+        fast=words.All(w=>w.All(c=>c<128&&c!='*'&&c!='?'))&&
+            (suffix==null||suffix.All(c=>c<128))&&extensions.All(s=>s.All(c=>c<128));
     }
     static bool Ends(string name,string suffix){
         int start=name.Length-suffix.Length;
@@ -71,9 +76,26 @@ internal sealed class FileQuery {
         while(j<word.Length&&word[j]=='*')j++;
         return j==word.Length;
     }
-    int Score(FileIndex.Item entry){
+    int Score(ref FileIndex.Cursor entry){
         if((entry.Bits&mask)!=mask)return -1;
         if(kind!=0&&(kind==2)!=entry.IsDir)return -1;
+        if(suffix==null&&extensions.Count==0&&words.Count==0)return 0;
+        if(fast&&entry.Ascii){
+            if(suffix!=null&&!entry.EndsWith(suffix))return -1;
+            if(extensions.Count>0){
+                if(entry.IsDir)return -1;
+                bool ok=false;
+                foreach(string ext in extensions)if(entry.EndsWith(ext)){ok=true;break;}
+                if(!ok)return -1;
+            }
+            int rank=0;
+            for(int i=0;i<upperWords.Length;i++){
+                int pos=entry.Find(upperWords[i]);
+                if(pos<0)return -1;
+                if(i==0)rank=pos>0?2:entry.AtExtension(upperWords[i].Length)?0:1;
+            }
+            return rank;
+        }
         string name=entry.Name;
         if(suffix!=null&&!Ends(name,suffix))return -1;
         if(extensions.Count>0){
@@ -88,46 +110,73 @@ internal sealed class FileQuery {
         if(!name.StartsWith(first,IC))return 2;
         return name.Length==first.Length||name[first.Length]=='.'?0:1;
     }
-    internal Results Search(FileIndex.Folder[] snapshot,int page,CancellationToken cancel){
-        var result=new Results();
-        int want=(Math.Min(1000000,Math.Max(0,page))+1)*PageSize;
-        var best=new[]{new List<Hit>(),new List<Hit>(),new List<Hit>()};
+    // Pages never retain an unbounded list of hits. On deep pages we
+    // count ranks first, then collect only the requested 60 entries.
+    void Scan(FileIndex.Folder[] snapshot,CancellationToken cancel,int[] counts,
+              List<Hit>[] hits,int limit,int[] skip){
         foreach(var folder in snapshot){
             cancel.ThrowIfCancellationRequested();
-            if(drive.Length>0&&!folder.Path.StartsWith(drive,IC))continue;
-            string partial=null;bool skip=false;
-            foreach(var path in paths){
-                bool wild=path.IndexOf('*')>=0||path.IndexOf('?')>=0;
-                if(!wild&&folder.Path.IndexOf(path,IC)>=0)continue;
-                int cut=path.LastIndexOf('\\');
-                if(!wild&&(cut<0||!folder.Path.EndsWith(path.Substring(0,cut+1),IC))){skip=true;break;}
-                partial=path;
+            string parent=null;
+            if(drive.Length>0){
+                if(char.ToUpperInvariant(folder.Key.Drive)!=char.ToUpperInvariant(drive[0]))continue;
+                if(drive.Length>3&&!(parent=folder.Path).StartsWith(drive,IC))continue;
             }
-            if(skip)continue;
-            for(int i=0;i<folder.Items.Length;i++){
-                if((i&1023)==1023)cancel.ThrowIfCancellationRequested();
-                int score=Score(folder.Items[i]);
-                if(score<0)continue;
-                if(partial!=null){
-                    string fullPath=folder.Path+folder.Items[i].Name;
+            bool partial=false,ignore=false;
+            if(paths.Count>0){
+                parent=parent??folder.Path;
+                foreach(var path in paths){
+                    bool wild=path.IndexOf('*')>=0||path.IndexOf('?')>=0;
+                    if(!wild&&parent.IndexOf(path,IC)>=0)continue;
+                    int cut=path.LastIndexOf('\\');
+                    if(!wild&&(cut<0||!parent.EndsWith(path.Substring(0,cut+1),IC))){ignore=true;break;}
+                    partial=true;
+                }
+            }
+            if(ignore)continue;
+            var entry=folder.Entries();
+            int counter=0;
+            while(entry.MoveNext()){
+                if((++counter&1023)==0)cancel.ThrowIfCancellationRequested();
+                int rank=Score(ref entry);
+                if(rank<0)continue;
+                if(partial){
+                    string fullPath=parent+entry.Name;
                     bool pass=true;
                     foreach(string pat in paths)if(!MatchName(fullPath,pat)){pass=false;break;}
                     if(!pass)continue;
                 }
-                result.Total++;
-                if(best[score].Count<want)best[score].Add(new Hit{Parent=folder,Index=i});
+                counts[rank]++;
+                if(skip!=null&&counts[rank]<=skip[rank])continue;
+                if(hits[rank].Count<limit)hits[rank].Add(new Hit{Parent=folder,Index=entry.Record});
             }
         }
-        result.Page=Math.Max(0,Math.Min(page,(result.Total-1)/PageSize));
-        int skipRows=result.Page*PageSize;
-        foreach(var list in best){
-            if(skipRows>=list.Count){skipRows-=list.Count;continue;}
-            for(int n=skipRows;n<list.Count&&result.Rows.Count<PageSize;n++){
-                var hit=list[n];
-                var item=hit.Parent.Items[hit.Index];
-                result.Rows.Add(new Row{id=Guid.NewGuid().ToString("N"),name=item.Name,parent=hit.Parent.Path,folder=item.IsDir});
+    }
+    internal Results Search(FileIndex.Folder[] snapshot,int page,CancellationToken cancel){
+        page=Math.Max(0,page);
+        var result=new Results();
+        var hits=new[]{new List<Hit>(),new List<Hit>(),new List<Hit>()};
+        int[] counts=new int[3];
+        const int quickPages=8;
+        Scan(snapshot,cancel,counts,hits,(Math.Min(page,quickPages-1)+1)*PageSize,null);
+        result.Total=counts.Sum();
+        result.Page=Math.Min(page,Math.Max(0,(result.Total-1)/PageSize));
+        int offset=result.Page*PageSize;
+        if(result.Page>=quickPages){
+            var skip=new int[3];
+            for(int i=0;i<3;i++){
+                skip[i]=Math.Min(counts[i],offset);
+                offset-=skip[i];hits[i].Clear();
             }
-            skipRows=0;
+            Scan(snapshot,cancel,new int[3],hits,PageSize,skip);
+        }
+        foreach(var list in hits){
+            if(offset>=list.Count){offset-=list.Count;continue;}
+            for(int n=offset;n<list.Count&&result.Rows.Count<PageSize;n++){
+                var hit=list[n];
+                var entry=hit.Parent.Entries(hit.Index);
+                if(entry.MoveNext())result.Rows.Add(new Row{id=Guid.NewGuid().ToString("N"),name=entry.Name,parent=hit.Parent.Path,folder=entry.IsDir});
+            }
+            offset=0;
         }
         return result;
     }

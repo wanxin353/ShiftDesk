@@ -61,9 +61,11 @@ internal sealed partial class Desk : Form {
                 dockTimer.Interval=DockIdleMs;
             SyncDock();
         };
-        Activated+=delegate{HideDock();PollWindows();};
-        Deactivate+=delegate{SyncDock(true);};
-        Resize+=delegate{if(WindowState==FormWindowState.Minimized)HideDock();};
+        Activated+=delegate{SetMemory(core,false);PauseFiles(false);HideDock();PollWindows();};
+        Deactivate+=delegate{SetMemory(core,true);PauseFiles(true);SyncDock(true);};
+        Resize+=delegate{
+            if(WindowState==FormWindowState.Minimized){SetMemory(core,true);PauseFiles(true);HideDock();}
+        };
         FormClosing+=delegate{closing=true;windowTimer.Stop();dockTimer.Stop();};
         FormClosed+=delegate{
             if(dock!=null)dock.Dispose();
@@ -77,6 +79,16 @@ internal sealed partial class Desk : Form {
             return true;
         }
         return base.ProcessCmdKey(ref msg,key);
+    }
+    // Keep both surfaces ready to display immediately, but let WebView2
+    // shed renderer caches when a surface is hidden or in the background.
+    void SetMemory(CoreWebView2 web,bool low){
+        if(closing||web==null)return;
+        try{
+            web.MemoryUsageTargetLevel=low?CoreWebView2MemoryUsageTargetLevel.Low:CoreWebView2MemoryUsageTargetLevel.Normal;
+        }catch(NotImplementedException){} // Older runtimes
+        catch(InvalidOperationException){}
+        catch(COMException){}
     }
     void Configure(WebView2 browser,string page,Action<string,string> dispatch){
         var client=browser.CoreWebView2;
@@ -211,6 +223,7 @@ internal sealed partial class Desk : Form {
     void HideDock(){
         if(dock==null||!dock.Visible)return;
         dock.Hide();
+        SetMemory(dock.Browser.CoreWebView2,true);
         dock.ActiveId=null;
         Send(new{type="detached",visible=false});
     }
@@ -233,6 +246,7 @@ internal sealed partial class Desk : Form {
             BeginInvoke((Action)(()=>SyncDock()));
         }
         bool wasVisible=dock.Visible;
+        if(!wasVisible)SetMemory(dock.Browser.CoreWebView2,false);
         dock.Present(screen);
         if(!wasVisible)Send(new{type="detached",visible=true});
         var active=windows.ActiveId(foreground);
@@ -244,6 +258,7 @@ internal sealed partial class Desk : Form {
     void DockDispatch(string op,string id){
         if(op=="ready"){
             dock.Ready=true;
+            SetMemory(dock.Browser.CoreWebView2,!dock.Visible);
             SendDock(new{type="display",full=full});
             if(full)SendDock(new{type="windows",windows=windows.Snapshot()});
             SyncDock();return;

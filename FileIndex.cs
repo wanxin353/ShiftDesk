@@ -9,31 +9,7 @@ using System.Threading.Tasks;
 
 // Per-user, name-only index. Entries in a folder share one path. Published
 // folders are immutable so a search doesn't hold a lock during enumeration.
-internal sealed class FileIndex : IDisposable {
-    internal struct Item {
-        internal readonly string Name;
-        internal readonly ulong Bits;
-        internal bool IsDir {get{return (Bits>>63)!=0;}}
-        internal Item(string name,bool dir) {
-            Name=name;Bits=Mask(name)|(dir?1UL<<63:0);
-        }
-        // A cheap rejection test, followed by an exact ordinal comparison.
-        internal static ulong Mask(string text) {
-            ulong bits=0;
-            foreach(char c in text){
-                if(c=='*'||c=='?')continue;
-                int key=c>127?62:(c>='A'&&c<='Z'?c+32:c)%62;
-                bits|=1UL<<key;
-            }
-            return bits;
-        }
-    }
-    internal sealed class Folder {
-        internal readonly string Path;
-        internal readonly Item[] Items;
-        internal readonly long Stamp;
-        internal Folder(string path,Item[] items,long stamp){Path=path;Items=items;Stamp=stamp;}
-    }
+internal sealed partial class FileIndex : IDisposable {
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
     struct FindData {
         public uint attributes;
@@ -54,7 +30,7 @@ internal sealed class FileIndex : IDisposable {
     const uint DirectoryFlag=16,LinkFlag=1024;
     const string Prefix=@"\\?\";
     static readonly StringComparer IgnoreCase=StringComparer.OrdinalIgnoreCase;
-    readonly Dictionary<string,Folder> folders=new Dictionary<string,Folder>(IgnoreCase);
+    Dictionary<DirectoryKey,Folder> folders=new Dictionary<DirectoryKey,Folder>();
     readonly HashSet<string> pending=new HashSet<string>(IgnoreCase);
     readonly object gate=new object();
     readonly string cache,exclude;
@@ -62,6 +38,7 @@ internal sealed class FileIndex : IDisposable {
     readonly AutoResetEvent wake=new AutoResetEvent(false);
     readonly List<FileSystemWatcher> watchers=new List<FileSystemWatcher>();
     volatile bool stopped,rebuild;
+    bool trimOnStop;
     volatile string[] roots=new string[0];
     volatile string phase="starting";
     volatile bool partialWatch,cacheError;
@@ -74,8 +51,15 @@ internal sealed class FileIndex : IDisposable {
         cache=Path.Combine(dataDir,"file-names-v1.bin");
         new Thread(Run){IsBackground=true,Priority=ThreadPriority.BelowNormal,Name="ShiftDesk names"}.Start();
     }
-    internal void Refresh(){rebuild=true;wake.Set();}
-    public void Dispose(){stopped=true;wake.Set();}
+    internal void Refresh(){lock(gate){if(!stopped){rebuild=true;wake.Set();}}}
+    public void Dispose(){Stop(false);}
+    internal void Stop(bool trim){
+        lock(gate){
+            if(stopped)return;
+            trimOnStop=trim&&count>=100000;
+            stopped=true;wake.Set();
+        }
+    }
     internal string Phase {get{return phase;}}
     internal int Count {get{lock(gate)return count;}}
     internal int Version {get{lock(gate)return version;}}
@@ -99,21 +83,15 @@ internal sealed class FileIndex : IDisposable {
         return ((long)a.high<<32)|a.low;
     }
     void Publish(string path,Item[] items,long stamp=0){
+        Folder old;
+        folders.TryGetValue(path,out old);
+        if(old==null&&items==null)return;
+        DirectoryKey key=old==null?KeyFor(path):old.Key;
+        var updated=items==null?null:new Folder(key,items,stamp);
         lock(gate){
-            Folder old;
-            if(folders.TryGetValue(path,out old)){
-                if(items!=null&&old.Items.Length==items.Length){
-                    int n=0;
-                    while(n<items.Length&&old.Items[n].Name==items[n].Name&&old.Items[n].IsDir==items[n].IsDir)n++;
-                    if(n==items.Length){
-                        if(old.Stamp!=stamp){folders[path]=new Folder(path,old.Items,stamp);snapshot=null;}
-                        return;
-                    }
-                }
-                count-=old.Items.Length;
-            }else if(items==null)return;
-            if(items==null)folders.Remove(path);
-            else{folders[path]=new Folder(path,items,stamp);count+=items.Length;}
+            if(old!=null)count-=old.Count;
+            if(updated==null)folders.Remove(key);
+            else{folders[key]=updated;count+=updated.Count;}
             snapshot=null;version++;
         }
     }
@@ -140,7 +118,8 @@ internal sealed class FileIndex : IDisposable {
         while(todo.Count>0&&!stopped){
             string here=todo.Pop();Folder old;
             lock(gate)if(!folders.TryGetValue(here,out old))continue;
-            foreach(var i in old.Items)if(i.IsDir)todo.Push(here+i.Name+"\\");
+            var cursor=old.Entries();
+            while(cursor.MoveNext())if(cursor.IsDir)todo.Push(here+cursor.Name+"\\");
             Publish(here,null);
         }
     }
@@ -152,49 +131,62 @@ internal sealed class FileIndex : IDisposable {
         }
         UpdateDirectories(batch);
     }
-    // Scan independent directories in bounded batches. The shared index has
-    // one writer, so changes and snapshots can never observe partial folders.
+    // Keep only one small batch of full paths, and retain references to
+    // cached directories rather than a second set of expanded path strings.
     sealed class ScanJob {
         internal string Path;
         internal Folder Prior;
         internal long Stamp;
         internal Item[] Items;
+        internal bool Unchanged;
     }
     void Build(List<string> starts,bool validate){
-        var prior=Snapshot();
-        var queue=new Queue<string>(starts);
-        var seen=new HashSet<string>(IgnoreCase);
-        int workers=Math.Min(16,Math.Max(2,Environment.ProcessorCount));
-        var options=new ParallelOptions{MaxDegreeOfParallelism=workers};
-        var jobs=new List<ScanJob>(4096);
-        while(queue.Count!=0&&!stopped&&!rebuild){
+        var priority=new HashSet<string>(starts,IgnoreCase);
+        var stale=new HashSet<Folder>(Snapshot());
+        var stack=new Stack<string>(priority.Reverse());
+        var options=new ParallelOptions{MaxDegreeOfParallelism=Math.Min(16,Math.Max(2,Environment.ProcessorCount))};
+        var jobs=new List<ScanJob>(1024);
+        int batchSize=256;
+        while(stack.Count!=0&&!stopped&&!rebuild){
             jobs.Clear();
-            while(jobs.Count<(seen.Count<1500?512:4096)&&queue.Count>0){
-                string path=queue.Dequeue();Folder old=null;
-                if(!seen.Add(path)||path.Length>32000||IgnoreCase.Equals(path,exclude))continue;
-                if(validate)folders.TryGetValue(path,out old);
+            while(jobs.Count<batchSize&&stack.Count>0){
+                string path=stack.Pop();
+                if(path.Length>32000||IgnoreCase.Equals(path,exclude))continue;
+                Folder old;
+                folders.TryGetValue(path,out old);
+                if(old!=null)stale.Remove(old);
                 jobs.Add(new ScanJob{Path=path,Prior=old});
             }
             Parallel.ForEach(jobs,options,j=>{
                 if(stopped||rebuild)return;
                 j.Stamp=FolderStamp(j.Path);
                 if(j.Stamp<0)return;
-                if(j.Prior!=null&&j.Stamp>0&&j.Prior.Stamp==j.Stamp)j.Items=j.Prior.Items;
-                else j.Items=Read(j.Path);
+                j.Unchanged=validate&&j.Prior!=null&&j.Stamp>0&&j.Prior.Stamp==j.Stamp;
+                if(!j.Unchanged)j.Items=Read(j.Path);
             });
             if(stopped||rebuild)return;
             foreach(var job in jobs){
-                if(job.Items==null){RemoveTree(job.Path);continue;}
-                if(job.Prior==null||job.Prior.Items!=job.Items)Publish(job.Path,job.Items,job.Stamp);
-                foreach(var i in job.Items)if(i.IsDir)queue.Enqueue(job.Path+i.Name+"\\");
+                if(!job.Unchanged){
+                    if(job.Items==null){RemoveTree(job.Path);continue;}
+                    Publish(job.Path,job.Items,job.Stamp);
+                    foreach(var i in job.Items)if(i.IsDir)PushChild(stack,priority,job.Path,i.Name);
+                }else{
+                    var cursor=job.Prior.Entries();
+                    while(cursor.MoveNext())if(cursor.IsDir)PushChild(stack,priority,job.Path,cursor.Name);
+                }
             }
+            batchSize=2048;
             Drain();
         }
         if(stopped||rebuild)return;
-        foreach(var f in prior)if(!seen.Contains(f.Path)){
+        foreach(var f in stale){
             Folder current;
-            if(folders.TryGetValue(f.Path,out current)&&current==f)Publish(f.Path,null);
+            if(folders.TryGetValue(f.Key,out current)&&current==f)Publish(f.Path,null);
         }
+    }
+    static void PushChild(Stack<string> stack,HashSet<string> priority,string path,string name){
+        string child=path+name+"\\";
+        if(!priority.Contains(child))stack.Push(child);
     }
     void UpdateDirectories(IEnumerable<string> starts){
         var todo=new Queue<string>(starts);
@@ -213,7 +205,10 @@ internal sealed class FileIndex : IDisposable {
             if(stopped||rebuild)return;
             if(items==null){RemoveTree(path);continue;}
             var known=new HashSet<string>(StringComparer.Ordinal);
-            if(old!=null)foreach(var i in old.Items)if(i.IsDir)known.Add(i.Name);
+            if(old!=null){
+                var entries=old.Entries();
+                while(entries.MoveNext())if(entries.IsDir)known.Add(entries.Name);
+            }
             foreach(var i in items)if(i.IsDir&&!known.Remove(i.Name))todo.Enqueue(path+i.Name+"\\");
             foreach(string removed in known)RemoveTree(path+removed+"\\");
             Publish(path,items,stamp);
@@ -224,10 +219,11 @@ internal sealed class FileIndex : IDisposable {
         int i=path.LastIndexOf('\\');
         if(i<0)return;
         lock(gate){
+            if(stopped)return;
             if(pending.Count>4096){pending.Clear();partialWatch=true;}
             pending.Add(path.Substring(0,i+1));
+            wake.Set();
         }
-        wake.Set();
     }
     void Watch(){
         foreach(var watcher in watchers)watcher.Dispose();
@@ -276,7 +272,7 @@ internal sealed class FileIndex : IDisposable {
                     var items=new Item[length];
                     for(int n=0;n<length;n++){
                         string name=input.ReadString();
-                        if(!SimpleName(name))return;
+                        if(name.Length>255||!SimpleName(name))return;
                         items[n]=new Item(name,input.ReadBoolean());
                     }
                     Publish(path,items,stamp);
@@ -292,8 +288,9 @@ internal sealed class FileIndex : IDisposable {
                 output.Write(0x53444632);
                 foreach(var f in Snapshot()){
                     if(stopped||rebuild)return;
-                    output.Write(f.Path);output.Write(f.Stamp);output.Write(f.Items.Length);
-                    foreach(var item in f.Items){output.Write(item.Name);output.Write(item.IsDir);}
+                    output.Write(f.Path);output.Write(f.Stamp);output.Write(f.Count);
+                    var entries=f.Entries();
+                    while(entries.MoveNext())entries.Write(output);
                 }
             }
             if(File.Exists(cache))File.Replace(tmp,cache,null);
@@ -336,6 +333,18 @@ internal sealed class FileIndex : IDisposable {
                     while(!stopped&&!rebuild)wake.WaitOne(1000);
                 }
             }
-        }finally{foreach(var w in watchers)w.Dispose();}
+        }finally{
+            foreach(var w in watchers)w.Dispose();
+            lock(gate){
+                stopped=true;
+                wake.Dispose();
+                snapshot=null;
+                folders=new Dictionary<DirectoryKey,Folder>();
+                pending.Clear();
+            }
+            // An idle launcher allocates too little to trigger a collection
+            // after a large index is discarded. Do this once, off the UI thread.
+            if(trimOnStop)GC.Collect(2,GCCollectionMode.Forced,true,true);
+        }
     }
 }

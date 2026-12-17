@@ -20,6 +20,8 @@ SHIFT! 是一款 Windows 全屏应用启动器。界面设计参考了 **《女�
 
 首次搜索时并行扫描本机固定磁盘，结果会逐步出现。后续先读本地缓存，再核对变化。无需安装 Everything、启动额外服务或授予管理员权限。搜索仅使用名称和路径，跳过无权访问的目录和目录链接。[查看支持的语法、索引范围与缓存位置](docs/guide.md#文件搜索)。
 
+关闭搜索或把启动器切到后台约 10 秒后，SHIFT! 会释放已完成扫描的内存索引。磁盘缓存保留，下次搜索时自动加载。短暂切换窗口后可以直接接着搜。
+
 ## 全屏切换窗口
 
 SHIFT! 启动时默认全屏。点击底部任务栏可以切换到已打开的窗口，已最小化的窗口会自动还原。同一应用的不同窗口分别显示。
@@ -86,7 +88,7 @@ cd ShiftDesk
 | --- | --- |
 | `Boot.cs`、`Desk.cs` | 启动、窗口控制、WebView2 与本机消息通信 |
 | `Catalog.cs`、`Icons.cs` | 索引入口、读取图标、启动应用 |
-| `FileIndex.cs`、`FileQuery.cs`、`FilePane.cs` | 并行扫描、缓存、文件名匹配和结果操作 |
+| `FileIndex.cs`、`PackedNames.cs`、`FileQuery.cs`、`FilePane.cs` | 并行扫描、紧凑索引、缓存、文件名匹配和结果操作 |
 | `files.js`、`files.css` | 文件搜索、筛选、翻页和快捷键 |
 | `DockWindow.cs`、`WindowTasks.cs`、`taskbar.js`、`taskbar.css` | 枚举窗口、绘制全屏任务栏、还原与切换窗口 |
 | `index.html`、`style.css`、`app.js` | 界面、搜索、功能页和拖拽布局 |
